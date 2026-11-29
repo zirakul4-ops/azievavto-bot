@@ -49,48 +49,83 @@ def _wall_post(message, attachment=None):
     return r.json()
 
 
+def _vk_result(response, method):
+    """Raise a useful error (without leaking access tokens or upload URLs)."""
+    response.raise_for_status()
+    payload = response.json()
+    if not isinstance(payload, dict) or "error" in payload or "response" not in payload:
+        error = payload.get("error", {}) if isinstance(payload, dict) else {}
+        raise RuntimeError(f"{method}: VK API error {error.get('error_code', '?')}: "
+                           f"{error.get('error_msg', 'unexpected response')}")
+    return payload["response"]
+
+
 def _upload_wall_photo(token, group, path):
-    """Загружает фото на стену сообщества, возвращает attachment вида photo<owner>_<id>.
-    Требует у ключа сообщества право «Фотографии»."""
-    r = requests.get("https://api.vk.com/method/photos.getWallUploadServer",
+    """Upload a JPG photo to the community wall. Requires VK photo permission."""
+    server = _vk_result(
+        requests.get("https://api.vk.com/method/photos.getWallUploadServer",
                      params={"group_id": group, "access_token": token, "v": "5.199"},
-                     timeout=30).json()
-    upload_url = r["response"]["upload_url"]
+                     timeout=30), "photos.getWallUploadServer")
     with open(path, "rb") as f:
-        up = requests.post(upload_url, files={"photo": f}, timeout=120).json()
-    saved = requests.post("https://api.vk.com/method/photos.saveWallPhoto",
-                          data={"group_id": group, "photo": up["photo"], "server": up["server"],
-                                "hash": up["hash"], "access_token": token, "v": "5.199"},
-                          timeout=30).json()
-    ph = saved["response"][0]
+        uploaded = requests.post(server["upload_url"], files={"photo": f}, timeout=120)
+    uploaded.raise_for_status()
+    up = uploaded.json()
+    if not isinstance(up, dict) or not all(up.get(k) is not None for k in ("photo", "server", "hash")):
+        raise RuntimeError("upload server: missing photo/server/hash")
+    photos = _vk_result(
+        requests.post("https://api.vk.com/method/photos.saveWallPhoto",
+                      data={"group_id": group, "photo": up["photo"], "server": up["server"],
+                            "hash": up["hash"], "access_token": token, "v": "5.199"},
+                      timeout=30), "photos.saveWallPhoto")
+    if not photos:
+        raise RuntimeError("photos.saveWallPhoto: empty photo list")
+    ph = photos[0]
     return f"photo{ph['owner_id']}_{ph['id']}"
 
 
+def _photo_from_url(url, index):
+    """Download external photos, convert to compatible JPEG and return temp path."""
+    import io
+    import tempfile
+    from PIL import Image
+    response = requests.get(url, timeout=40, headers={"User-Agent": "Mozilla/5.0"})
+    response.raise_for_status()
+    img = Image.open(io.BytesIO(response.content)).convert("RGB")
+    img.thumbnail((2048, 2048))
+    fd, path = tempfile.mkstemp(prefix=f"vk_car_{index}_", suffix=".jpg")
+    try:
+        with os.fdopen(fd, "wb") as f:
+            img.save(f, "JPEG", quality=88)
+    except Exception:
+        Path(path).unlink(missing_ok=True)
+        raise
+    return path
+
+
 def post_to_vk(text, link=None, photo=None):
+    """Post a tip to VK only when its expected photo is successfully attached."""
     token, group = _creds()
     if not token or not group:
-        return
+        print("  ВК: token/group missing; tip not posted")
+        return False
     message = to_plain(text)
     if link:
         message += f"\n\n👉 Фото и подробности в Telegram: {link}"
     message += f"\n\n{VK_CTA}"
-    attachment = None
-    if photo and Path(photo).exists():
-        try:
-            attachment = _upload_wall_photo(token, group, photo)
-        except Exception as e:
-            print(f"  ВК: фото не загрузилось ({e}), публикую без него")
+    if not photo or not Path(photo).exists():
+        print("  ВК: tip photo missing; refusing text-only post")
+        return False
     try:
-        j = _wall_post(message, attachment)
-        if "error" in j and attachment:
-            print(f"  ВК: пост с фото не принят ({j['error'].get('error_msg')}), публикую без фото")
-            j = _wall_post(message)
-        if "error" in j:
-            print(f"  ВК: ошибка {j['error'].get('error_code')}: {j['error'].get('error_msg')}")
-        else:
-            print(f"  ВК: опубликовано{' с фото' if attachment else ''}, пост {j['response'].get('post_id')}")
-    except Exception as e:  # ВК не должен ломать публикацию в Telegram
-        print(f"  ВК: не удалось отправить ({e})")
+        attachment = _upload_wall_photo(token, group, photo)
+        response = _wall_post(message, attachment)
+        if "error" in response:
+            error = response["error"]
+            raise RuntimeError(f"wall.post: VK API error {error.get('error_code')}: {error.get('error_msg')}")
+        print(f"  ВК: опубликовано с фото, пост {response['response'].get('post_id')}")
+        return True
+    except Exception as e:
+        print(f"  ВК: tip not posted with photo: {e}")
+        return False
 
 
 def wait_for_page(url, timeout=240):
@@ -107,40 +142,49 @@ def wait_for_page(url, timeout=240):
 
 
 def flush():
-    from settings import load_config
-    if not load_config()["cars_enabled"]:
-        print("Публикации автомобилей отключены — очередь ВК сохранена")
-        return
+    """Post queued car listings with uploaded photos; keep failures for retry."""
     if not QUEUE.exists():
         print("Очередь ВК пуста")
         return
     q = json.loads(QUEUE.read_text(encoding="utf-8"))
     token, group = _creds()
     if not token or not group:
-        print("ВК не настроен — очередь сохранена")
+        print("ВК не настроен — сохраняю очередь для следующего запуска")
         return
     left = []
     for item in q:
-        page, tg = item.get("page"), item.get("tg")
+        tg = item.get("tg")
         message = to_plain(item["text"])
         if tg:
             message += f"\n\n👉 Все фото и подробности: {tg}"
         message += f"\n\n{VK_CTA}"
+        urls = item.get("photos") or []
+        # Older queue entries include a saved page cover, but no source URLs.
+        if not urls and item.get("page"):
+            urls = [re.sub(r"\\.html$", ".jpg", item["page"])]
+        attachments = []
+        for i, url in enumerate(urls[:5]):
+            path = None
+            try:
+                path = _photo_from_url(url, i)
+                attachments.append(_upload_wall_photo(token, group, path))
+            except Exception as e:
+                print(f"  ВК: фото {i + 1} не загрузилось: {e}")
+            finally:
+                if path:
+                    Path(path).unlink(missing_ok=True)
+        if not attachments:
+            print("  ВК: нет загруженных фотографий — оставляю объявление в очереди")
+            left.append(item)
+            continue
         try:
-            pages_ok = os.getenv("PAGES_OK", "true").strip().lower() == "true"
-            ready = wait_for_page(page) if (page and pages_ok) else False
-            j = _wall_post(message, page if ready else None)
-            if "error" in j and ready:
-                print(f"  ВК: карточка не принята ({j['error'].get('error_msg')}), публикую без неё")
-                ready = False
-                j = _wall_post(message)
-            if "error" in j:
-                print(f"  ВК: ошибка {j['error'].get('error_code')}: {j['error'].get('error_msg')}")
-                left.append(item)
-            else:
-                print(f"  ВК: опубликовано {'с карточкой' if ready else 'без карточки'}, пост {j['response'].get('post_id')}")
+            response = _wall_post(message, ",".join(attachments))
+            if "error" in response:
+                error = response["error"]
+                raise RuntimeError(f"wall.post: VK API error {error.get('error_code')}: {error.get('error_msg')}")
+            print(f"  ВК: опубликовано с {len(attachments)} фото, пост {response['response'].get('post_id')}")
         except Exception as e:
-            print(f"  ВК: не удалось отправить ({e})")
+            print(f"  ВК: не удалось отправить пост с фото: {e}")
             left.append(item)
     QUEUE.write_text(json.dumps(left, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
 
