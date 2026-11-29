@@ -322,6 +322,10 @@ def send_tip(token, chat, text, photo):
 
 
 def main():
+    from settings import load_config
+    if not load_config()['tips_enabled']:
+        print('Полезные публикации отключены')
+        return
     state = json.loads(STATE_FILE.read_text(encoding="utf-8")) if STATE_FILE.exists() else {"posted": []}
     i = state.get("tip_index", 0) % len(TIPS)
     text = TIPS[i] + FOOTER
