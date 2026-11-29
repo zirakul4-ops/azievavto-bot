@@ -161,7 +161,7 @@ def flush():
         urls = item.get("photos") or []
         # Older queue entries include a saved page cover, but no source URLs.
         if not urls and item.get("page"):
-            urls = [re.sub(r"\\.html$", ".jpg", item["page"])]
+            urls = [re.sub(r"\.html$", ".jpg", item["page"])]
         attachments = []
         for i, url in enumerate(urls[:5]):
             path = None
