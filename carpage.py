@@ -113,6 +113,6 @@ def queue_for_vk(car, caption, tg_link):
     """Создаёт страницу и ставит пост в очередь для ВК."""
     page_url = make_page(car, caption, tg_link)
     q = json.loads(QUEUE.read_text(encoding="utf-8")) if QUEUE.exists() else []
-    q.append({"text": caption, "page": page_url, "tg": tg_link})
+    q.append({"text": caption, "page": page_url, "tg": tg_link,\n              "photos": [big_photo(url) for url in car.get("photos", [])[:5]]})
     QUEUE.write_text(json.dumps(q, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
     print(f"  ВК: пост поставлен в очередь, страница {page_url}")
