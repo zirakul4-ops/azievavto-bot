@@ -5,12 +5,12 @@ on:
     branches: [main]
     paths: ['commands/publish-one.json']
   schedule:
-    # 5 постов в день по Уфе (UTC+5): ~10:00, 12:30, 15:00, 17:30, 20:00
-    - cron: "57 4 * * *"
-    - cron: "27 7 * * *"
-    - cron: "57 9 * * *"
-    - cron: "27 12 * * *"
-    - cron: "57 14 * * *"
+    # 5 постов в день по Уфе (UTC+5): 10:00, 13:00, 16:00, 19:00, 21:00
+    - cron: "0 5 * * *"
+    - cron: "0 8 * * *"
+    - cron: "0 11 * * *"
+    - cron: "0 14 * * *"
+    - cron: "0 16 * * *"
   workflow_dispatch:
     inputs:
       dry_run:
