@@ -1,11 +1,8 @@
 """
 Страничка автомобиля для ВКонтакте (GitHub Pages).
 
-ВК не даёт загружать фото на стену через API, но строит под постом карточку
-с крупной картинкой по ссылке, если у страницы есть og:image от 537 px в ширину.
-Бот делает такую страницу для каждой машины (docs/cars/<лот>.html) и ставит
-пост в очередь vk_queue.json. Отдельный шаг workflow публикует сайт и затем
-отправляет пост в ВК (vk.py flush).
+Бот создаёт страницу с галереей для каждой машины и ставит пост с фотографиями
+в очередь vk_queue.json. Сайт и пост в ВК публикуются отдельными шагами workflow.
 """
 
 import html
@@ -113,6 +110,6 @@ def queue_for_vk(car, caption, tg_link):
     """Создаёт страницу и ставит пост в очередь для ВК."""
     page_url = make_page(car, caption, tg_link)
     q = json.loads(QUEUE.read_text(encoding="utf-8")) if QUEUE.exists() else []
-    q.append({"text": caption, "page": page_url, "tg": tg_link})
+    q.append({"text": caption, "page": page_url, "tg": tg_link, "photos": car["photos"]})
     QUEUE.write_text(json.dumps(q, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
     print(f"  ВК: пост поставлен в очередь, страница {page_url}")

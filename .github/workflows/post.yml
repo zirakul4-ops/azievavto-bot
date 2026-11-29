@@ -62,8 +62,6 @@ jobs:
         env:
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           TELEGRAM_CHANNEL: "@azievavto"
-          VK_TOKEN: ${{ secrets.VK_TOKEN }}
-          VK_GROUP_ID: "77264988"
           DRY_RUN: ${{ github.event_name == 'workflow_dispatch' && inputs.dry_run && '1' || '' }}
           MAX_MILEAGE: "60000"
           MAX_PRICE: ${{ vars.MAX_PRICE }}
@@ -113,12 +111,11 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - run: pip install requests
+      - run: pip install -r requirements.txt
       - name: Публикация во ВКонтакте
         env:
-          VK_TOKEN: ${{ secrets.VK_TOKEN }}
+          VK_USER_TOKEN: ${{ secrets.VK_USER_TOKEN }}
           VK_GROUP_ID: "77264988"
-          PAGES_OK: ${{ needs.pages.result == 'success' }}
         run: python vk.py flush
       - name: Сохранить очередь ВК
         if: always()

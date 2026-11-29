@@ -354,7 +354,7 @@ def send_to_telegram(car, caption):
     if not chat.startswith("@") and not re.fullmatch(r"-?\d+", chat): chat = "@" + chat
     api = f"https://api.telegram.org/bot{token}"
 
-    files, media = {}, []
+    files, media, photo_urls = {}, [], []
     for i, url in enumerate(car["photos"]):
         content, ctype = download_photo(url)
         if not content:
@@ -366,6 +366,7 @@ def send_to_telegram(car, caption):
             item["caption"] = caption
             item["parse_mode"] = "HTML"
         media.append(item)
+        photo_urls.append(url)
 
     if len(media) >= 2:
         r = requests.post(f"{api}/sendMediaGroup",
@@ -389,7 +390,7 @@ def send_to_telegram(car, caption):
     res = r.json()["result"]
     msg_id = (res[0] if isinstance(res, list) else res)["message_id"]
     link = f"https://t.me/{chat[1:]}/{msg_id}" if chat.startswith("@") else None
-    queue_for_vk(car, caption, link)
+    queue_for_vk({**car, "photos": photo_urls}, caption, link)
     return True
 
 

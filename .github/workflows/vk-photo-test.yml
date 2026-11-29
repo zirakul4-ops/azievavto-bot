@@ -2,15 +2,15 @@ name: Тест фото ВКонтакте
 
 on:
   push:
-    branches: [main]
-    paths:
-      - 'commands/vk-photo-test.json'
+    branches: [codex/vk-photo-check]
+    paths: ['.github/workflows/vk-photo-test.yml']
 
 permissions:
   contents: read
 
 jobs:
   vk-photo-test:
+    if: ${{ github.run_attempt == 1 }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -18,68 +18,27 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
-      - run: pip install requests
+      - run: pip install -r requirements.txt
       - name: Пробный пост ВК с фотографией
         env:
-          VK_TOKEN: ${{ secrets.VK_TOKEN }}
+          VK_USER_TOKEN: ${{ secrets.VK_USER_TOKEN }}
           VK_GROUP_ID: '77264988'
         run: |
           python - <<'PY'
           import os
-          import requests
+          from pathlib import Path
+          from vk import _api, _photo_token, _upload_wall_photo, _wall_post
 
-          token = os.environ["VK_TOKEN"].strip()
+          token = _photo_token()
           group = os.environ["VK_GROUP_ID"]
-          version = "5.199"
-
-          def api(method, params):
-              response = requests.post(
-                  f"https://api.vk.com/method/{method}",
-                  data={**params, "access_token": token, "v": version},
-                  timeout=30,
-              )
-              response.raise_for_status()
-              payload = response.json()
-              if "error" in payload:
-                  error = payload["error"]
-                  raise RuntimeError(
-                      f"{method}: VK error {error.get('error_code')}: "
-                      f"{error.get('error_msg')}"
-                  )
-              if "response" not in payload:
-                  raise RuntimeError(f"{method}: response field missing")
-              return payload["response"]
-
-          if not token:
-              raise RuntimeError("VK_TOKEN is empty")
-          photo_path = "tips_images/tip05.jpg"
-          upload = api("photos.getWallUploadServer", {"group_id": group})
-          with open(photo_path, "rb") as image:
-              uploaded_response = requests.post(
-                  upload["upload_url"], files={"photo": image}, timeout=120
-              )
-          uploaded_response.raise_for_status()
-          uploaded = uploaded_response.json()
-          if not all(key in uploaded for key in ("photo", "server", "hash")):
-              raise RuntimeError("VK upload server did not return photo/server/hash")
-          photos = api("photos.saveWallPhoto", {
-              "group_id": group,
-              "photo": uploaded["photo"],
-              "server": uploaded["server"],
-              "hash": uploaded["hash"],
-          })
-          if not photos:
-              raise RuntimeError("VK photos.saveWallPhoto returned no photos")
-          photo = photos[0]
-          attachment = f"photo{photo['owner_id']}_{photo['id']}"
-          result = api("wall.post", {
-              "owner_id": f"-{group}",
-              "from_group": 1,
-              "message": (
-                  "🧪 Тестовая публикация АзиевАВТО. "
-                  "Проверяем прикрепление фотографии во ВКонтакте."
-              ),
-              "attachments": attachment,
-          })
-          print(f"SUCCESS: VK post https://vk.com/wall-{group}_{result['post_id']}")
+          photo = Path("tips_images/tip05.jpg").read_bytes()
+          attachment = _upload_wall_photo(token, group, photo)
+          post_id = _wall_post(token, group, "Тестовая публикация АзиевАВТО. Проверяем фото.", [attachment])
+          print(f"https://vk.com/wall-{group}_{post_id}")
+          result = _api("wall.getById", token, posts=f"-{group}_{post_id}")
+          items = result["items"] if isinstance(result, dict) else result
+          attachments = items[0].get("attachments", []) if items else []
+          if not any(item.get("type") == "photo" for item in attachments):
+              raise SystemExit("VK создал запись, но фото в ней не найдено")
+          print("Фото подтверждено в опубликованной записи.")
           PY
