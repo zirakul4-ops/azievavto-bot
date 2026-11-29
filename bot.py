@@ -396,6 +396,12 @@ def send_to_telegram(car, caption):
 # ---------- основной цикл ----------
 
 def main():
+    from settings import load_config, apply_filters
+    cfg = load_config()
+    if not cfg['cars_enabled']:
+        log('Публикации автомобилей отключены')
+        return
+    apply_filters(cfg)
     dry = os.getenv("DRY_RUN", "").strip().lower() in ("1", "true", "yes")
     if not dry:
         for v in ("TELEGRAM_BOT_TOKEN", "TELEGRAM_CHANNEL"):
@@ -435,13 +441,15 @@ def main():
             if brand_of(car["name"]) in used_brands:
                 log("  марка уже была сегодня — пропускаю")
                 continue
+            if (cfg['max_hp'] is not None and (not car.get('hp') or car['hp'] > cfg['max_hp'])) or (cfg['countries'] and car.get('country') not in cfg['countries']):
+                continue
             if not passes_filters(car):
                 log("  не подходит под фильтры — пропускаю")
                 posted.add(lot)  # чтобы не проверять повторно
                 state["posted"] = sorted(posted)
                 continue
 
-            car["photos"] = pick_photos(car["photos"], HEADERS, log)
+            car["photos"] = pick_photos(car["photos"], HEADERS, log)[:cfg["max_photos"]]
             caption = build_caption(car)
             log("\n" + "=" * 40 + "\n" + caption + "\n" + "=" * 40)
             log(f"Фото: {len(car['photos'])}")
