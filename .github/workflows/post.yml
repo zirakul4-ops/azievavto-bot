@@ -1,6 +1,9 @@
 name: Публикация авто в Telegram
 
 on:
+  push:
+    branches: [main]
+    paths: ['commands/publish-one.json']
   schedule:
     # 5 постов в день по Уфе (UTC+5): ~10:00, 12:30, 15:00, 17:30, 20:00
     - cron: "57 4 * * *"
@@ -34,6 +37,8 @@ jobs:
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: main
 
       - uses: actions/setup-python@v5
         with:
