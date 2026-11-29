@@ -1,0 +1,8 @@
+{
+  "command": "vk_photo_test",
+  "photo": "tips_images/tip05.jpg",
+  "platform": "vk",
+  "telegram": false,
+  "mode": "live",
+  "test_id": "vk-photo-2026-11-30"
+}
