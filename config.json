@@ -1,0 +1,12 @@
+{
+  "cars_enabled": true,
+  "tips_enabled": true,
+  "max_mileage": 60000,
+  "min_price": null,
+  "max_price": null,
+  "min_year": null,
+  "brands": null,
+  "max_hp": null,
+  "countries": [],
+  "max_photos": 5
+}
