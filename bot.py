@@ -427,7 +427,8 @@ def main():
                 continue
             tried += 1
             if tried > 40:
-                save_state(state)
+                if not dry:
+                    save_state(state)
                 sys.exit("Не удалось подобрать подходящий автомобиль за 40 попыток.")
             log(f"Проверяю лот {lot}: {url}")
             r = get(url)
@@ -464,7 +465,8 @@ def main():
                 save_state(state)
                 log(f"Опубликовано: {car['name']} (лот {lot})")
                 return
-    save_state(state)
+    if not dry:
+        save_state(state)
     sys.exit("Новых автомобилей для публикации не найдено.")
 
 
