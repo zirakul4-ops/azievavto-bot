@@ -107,14 +107,17 @@ def wait_for_page(url, timeout=240):
 
 
 def flush():
+    from settings import load_config
+    if not load_config()["cars_enabled"]:
+        print("Публикации автомобилей отключены — очередь ВК сохранена")
+        return
     if not QUEUE.exists():
         print("Очередь ВК пуста")
         return
     q = json.loads(QUEUE.read_text(encoding="utf-8"))
     token, group = _creds()
     if not token or not group:
-        print("ВК не настроен — очередь очищена")
-        QUEUE.write_text("[]\n", encoding="utf-8")
+        print("ВК не настроен — очередь сохранена")
         return
     left = []
     for item in q:
