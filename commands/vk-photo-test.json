@@ -4,5 +4,5 @@
   "platform": "vk",
   "telegram": false,
   "mode": "live",
-  "test_id": "vk-photo-2026-12-09-user-auth"
+  "test_id": "vk-photo-2026-12-09-existing-user-token"
 }
