@@ -118,7 +118,7 @@ jobs:
         env:
           VK_TOKEN: ${{ secrets.VK_TOKEN }}
           VK_GROUP_ID: "77264988"
-          VK_PHOTO_TOKEN: ${{ secrets.VK_PHOTO_TOKEN }}
+          VK_PHOTO_TOKEN: ${{ secrets.VK_PHOTO_TOKEN || secrets.VK_USER_TOKEN }}
         run: python vk.py flush
       - name: Сохранить очередь ВК
         if: always()
