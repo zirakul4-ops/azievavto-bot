@@ -6,8 +6,7 @@
 Ошибки ВК не мешают публикации в Telegram.
 
 post_to_vk(text, link, photo)  — сразу опубликовать текст (полезные посты, можно с фото);
-python vk.py flush      — опубликовать посты из очереди vk_queue.json с карточкой-фото
-                          (ссылка на страницу машины на GitHub Pages).
+python vk.py flush      — опубликовать автомобили из очереди с фотографией во ВК.
 """
 
 import html
@@ -15,8 +14,8 @@ import json
 import os
 import re
 import sys
-import time
 from pathlib import Path
+from urllib.parse import urlsplit
 
 import requests
 
@@ -49,20 +48,36 @@ def _wall_post(message, attachment=None):
     return r.json()
 
 
+def _photo_api(method, token, params):
+    payload = requests.post(
+        f"https://api.vk.com/method/{method}",
+        data={**params, "access_token": token, "v": "5.199"}, timeout=30
+    )
+    payload.raise_for_status()
+    result = payload.json()
+    if "error" in result:
+        error = result["error"]
+        raise RuntimeError(f"{method}: ВК {error.get('error_code')} — {error.get('error_msg')}")
+    return result["response"]
+
+
 def _upload_wall_photo(token, group, path):
     """Загружает фото на стену сообщества, возвращает attachment вида photo<owner>_<id>.
     Требует у ключа сообщества право «Фотографии»."""
-    r = requests.get("https://api.vk.com/method/photos.getWallUploadServer",
-                     params={"group_id": group, "access_token": token, "v": "5.199"},
-                     timeout=30).json()
-    upload_url = r["response"]["upload_url"]
+    upload_url = _photo_api("photos.getWallUploadServer", token, {"group_id": group})["upload_url"]
     with open(path, "rb") as f:
-        up = requests.post(upload_url, files={"photo": f}, timeout=120).json()
-    saved = requests.post("https://api.vk.com/method/photos.saveWallPhoto",
-                          data={"group_id": group, "photo": up["photo"], "server": up["server"],
-                                "hash": up["hash"], "access_token": token, "v": "5.199"},
-                          timeout=30).json()
-    ph = saved["response"][0]
+        response = requests.post(upload_url, files={"photo": (path.name, f, "image/jpeg")}, timeout=120)
+        if not response.ok:
+            raise RuntimeError(f"Сервер загрузки фото: HTTP {response.status_code}")
+        up = response.json()
+    if not up.get("photo") or up["photo"] == "[]":
+        raise RuntimeError("Сервер ВК не принял фото")
+    saved = _photo_api("photos.saveWallPhoto", token, {
+        "group_id": group, "photo": up["photo"], "server": up["server"], "hash": up["hash"],
+    })
+    if not saved:
+        raise RuntimeError("ВК не сохранил фото")
+    ph = saved[0]
     return f"photo{ph['owner_id']}_{ph['id']}"
 
 
@@ -77,7 +92,7 @@ def post_to_vk(text, link=None, photo=None):
     attachment = None
     if photo and Path(photo).exists():
         try:
-            attachment = _upload_wall_photo(token, group, photo)
+            attachment = _upload_wall_photo(token, group, Path(photo))
         except Exception as e:
             print(f"  ВК: фото не загрузилось ({e}), публикую без него")
     try:
@@ -93,29 +108,28 @@ def post_to_vk(text, link=None, photo=None):
         print(f"  ВК: не удалось отправить ({e})")
 
 
-def wait_for_page(url, timeout=240):
-    """GitHub Pages обновляется не мгновенно — ждём, пока страница откроется."""
-    t0 = time.time()
-    while time.time() - t0 < timeout:
-        try:
-            if requests.get(url, timeout=15).status_code == 200:
-                return True
-        except requests.RequestException:
-            pass
-        time.sleep(10)
-    return False
+def cover_for_page(page):
+    path = urlsplit(page or "").path
+    match = re.search(r"/cars/([a-zA-Z0-9_-]+)\.html$", path)
+    if not match:
+        raise ValueError("Не удалось определить обложку автомобиля")
+    cover = QUEUE.parent / "docs" / "cars" / (match[1] + ".jpg")
+    if not cover.is_file():
+        raise FileNotFoundError(f"Нет обложки автомобиля: {cover.name}")
+    return cover
 
 
 def flush():
     if not QUEUE.exists():
         print("Очередь ВК пуста")
-        return
+        return True
     q = json.loads(QUEUE.read_text(encoding="utf-8"))
     token, group = _creds()
+    if not q:
+        return True
     if not token or not group:
-        print("ВК не настроен — очередь очищена")
-        QUEUE.write_text("[]\n", encoding="utf-8")
-        return
+        print("ВК не настроен — посты оставлены в очереди")
+        return False
     left = []
     for item in q:
         page, tg = item.get("page"), item.get("tg")
@@ -124,23 +138,23 @@ def flush():
             message += f"\n\n👉 Все фото и подробности: {tg}"
         message += f"\n\n{VK_CTA}"
         try:
-            pages_ok = os.getenv("PAGES_OK", "true").strip().lower() == "true"
-            ready = wait_for_page(page) if (page and pages_ok) else False
-            j = _wall_post(message, page if ready else None)
-            if "error" in j and ready:
-                print(f"  ВК: карточка не принята ({j['error'].get('error_msg')}), публикую без неё")
-                ready = False
-                j = _wall_post(message)
+            attachment = item.get("vk_photo")
+            if not attachment:
+                attachment = _upload_wall_photo(token, group, cover_for_page(page))
+                item["vk_photo"] = attachment
+            j = _wall_post(message, attachment)
             if "error" in j:
                 print(f"  ВК: ошибка {j['error'].get('error_code')}: {j['error'].get('error_msg')}")
                 left.append(item)
             else:
-                print(f"  ВК: опубликовано {'с карточкой' if ready else 'без карточки'}, пост {j['response'].get('post_id')}")
+                print(f"  ВК: опубликовано с фото, пост {j['response'].get('post_id')}")
         except Exception as e:
-            print(f"  ВК: не удалось отправить ({e})")
+            details = type(e).__name__ if isinstance(e, requests.RequestException) else str(e)
+            print(f"  ВК: пост оставлен в очереди ({details})")
             left.append(item)
     QUEUE.write_text(json.dumps(left, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    return not left
 
 
 if __name__ == "__main__" and len(sys.argv) > 1 and sys.argv[1] == "flush":
-    flush()
+    sys.exit(0 if flush() else 1)
