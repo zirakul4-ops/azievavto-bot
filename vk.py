@@ -92,7 +92,7 @@ def post_to_vk(text, link=None, photo=None):
     attachment = None
     if photo and Path(photo).exists():
         try:
-            attachment = _upload_wall_photo(token, group, Path(photo))
+            attachment = _upload_wall_photo(os.getenv("VK_PHOTO_TOKEN", "").strip() or token, group, Path(photo))
         except Exception as e:
             print(f"  ВК: фото не загрузилось ({e}), публикую без него")
     try:
@@ -130,6 +130,10 @@ def flush():
     if not token or not group:
         print("ВК не настроен — посты оставлены в очереди")
         return False
+    photo_token = os.getenv("VK_PHOTO_TOKEN", "").strip()
+    if not photo_token and any(not item.get("vk_photo") for item in q):
+        print("ВК: отсутствует пользовательский VK_PHOTO_TOKEN — посты оставлены в очереди")
+        return False
     left = []
     for item in q:
         page, tg = item.get("page"), item.get("tg")
@@ -140,7 +144,7 @@ def flush():
         try:
             attachment = item.get("vk_photo")
             if not attachment:
-                attachment = _upload_wall_photo(token, group, cover_for_page(page))
+                attachment = _upload_wall_photo(photo_token, group, cover_for_page(page))
                 item["vk_photo"] = attachment
             j = _wall_post(message, attachment)
             if "error" in j:
