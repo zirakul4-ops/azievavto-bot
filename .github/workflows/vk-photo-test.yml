@@ -22,6 +22,7 @@ jobs:
       - name: Пробный пост ВК с фотографией
         env:
           VK_TOKEN: ${{ secrets.VK_TOKEN }}
+          VK_PHOTO_TOKEN: ${{ secrets.VK_PHOTO_TOKEN }}
           VK_GROUP_ID: '77264988'
         run: |
           python - <<'PY'
@@ -29,13 +30,14 @@ jobs:
           import requests
 
           token = os.environ["VK_TOKEN"].strip()
+          photo_token = os.environ["VK_PHOTO_TOKEN"].strip()
           group = os.environ["VK_GROUP_ID"]
           version = "5.199"
 
           def api(method, params):
               response = requests.post(
                   f"https://api.vk.com/method/{method}",
-                  data={**params, "access_token": token, "v": version},
+                  data={**params, "access_token": token if method == "wall.post" else photo_token, "v": version},
                   timeout=30,
               )
               response.raise_for_status()
@@ -52,6 +54,8 @@ jobs:
 
           if not token:
               raise RuntimeError("VK_TOKEN is empty")
+          if not photo_token:
+              raise RuntimeError("VK_PHOTO_TOKEN is empty")
           photo_path = "tips_images/tip05.jpg"
           upload = api("photos.getWallUploadServer", {"group_id": group})
           with open(photo_path, "rb") as image:
