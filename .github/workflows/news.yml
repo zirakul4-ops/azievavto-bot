@@ -3,7 +3,7 @@ name: Новости авторынка АзиевАВТО
 on:
   push:
     branches: [main]
-    paths: ['commands/publish-news.json']
+    paths: ['commands/publish-news.json', 'commands/publish-local-news.json']
   schedule:
     # Ежедневно по Уфе (UTC+5): мир 11:15/18:15; Уфа 14:15/20:15
     - cron: "15 6 * * *"
@@ -41,7 +41,7 @@ jobs:
         env:
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           TELEGRAM_CHANNEL: "@azievavto"
-          NEWS_SCOPE: ${{ (github.event.schedule == '15 9 * * *' || github.event.schedule == '15 15 * * *') && 'local' || 'world' }}
+          NEWS_SCOPE: ${{ (github.event.schedule == '15 9 * * *' || github.event.schedule == '15 15 * * *' || github.event.head_commit.message == 'Post one local news trial') && 'local' || 'world' }}
           DRY_RUN: ${{ github.event_name == 'workflow_dispatch' && inputs.dry_run && '1' || '' }}
         run: python news.py
       - name: Сохранить историю новостей
