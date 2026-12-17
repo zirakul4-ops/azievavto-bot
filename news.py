@@ -182,7 +182,7 @@ LOCAL_SIGNALS = (
     "нефтекамск", "октябрьск", "ишимбай", "белорецк",
     "бирск", "туймаз", "благовещенск",
 )
-AUTO_LINK = re.compile(r"^https://ufa1\\.ru/text/(?:auto|transport)/\\d{4}/\\d{2}/\\d{2}/\\d{7,9}/?$")
+AUTO_LINK = re.compile(r"^https://ufa1\.ru/text/(?:auto|transport)/\d{4}/\d{2}/\d{2}/\d{7,9}/?$")
 
 
 def local_news():
@@ -205,7 +205,7 @@ def local_news():
             continue
         visited.add(url)
         title = " ".join(a.get_text(" ", strip=True).split())
-        date_match = re.search(r"/(\\d{4})/(\\d{2})/(\\d{2})/", url)
+        date_match = re.search(r"/(\d{4})/(\d{2})/(\d{2})/", url)
         if not date_match:
             continue
         date = datetime(*map(int, date_match.groups()), tzinfo=timezone.utc)
@@ -228,7 +228,7 @@ def local_news():
             date_str = meta(prop="article:published_time")
             published = _parsed_date(date_str)
             if not published:
-                date_match = re.search(r"/(\\d{4})/(\\d{2})/(\\d{2})/", url)
+                date_match = re.search(r"/(\d{4})/(\d{2})/(\d{2})/", url)
                 if date_match:
                     published = datetime(*map(int, date_match.groups()), tzinfo=timezone.utc)
             if not published or not (timedelta(0) <= NOW() - published <= MAX_AGE):
