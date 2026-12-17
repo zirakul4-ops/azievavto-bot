@@ -24,14 +24,11 @@ jobs:
         run: |
           python -m py_compile news.py
           python - <<'PY'
-          from news import local_news, get_items, compose
+          from news import local_news, compose
           regional = local_news()
           print("LOCAL_COUNT:", len(regional))
           for item in regional[:5]:
               print("LOCAL:", item["date"], item["title"], item["link"])
-          items = get_items()
-          print("TOTAL_ITEMS:", len(items))
-          if items:
-              print("FIRST_ITEM:", items[0]["source"], items[0]["title"])
-              print("PREVIEW:", compose([items[0]]))
+          if regional:
+              print("FIRST_LOCAL_PREVIEW:", compose([regional[0]]))
           PY
