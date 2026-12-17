@@ -1,0 +1,64 @@
+name: Диагностика поиска автомобилей
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/car-discovery-check.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  scan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install -r requirements.txt
+      - name: Проверить каталог и фильтры без публикации
+        env:
+          MAX_MILEAGE: '60000'
+          MAX_PRICE: ${{ vars.MAX_PRICE }}
+          MIN_PRICE: ${{ vars.MIN_PRICE }}
+          MIN_YEAR: ${{ vars.MIN_YEAR }}
+          BRANDS: ${{ vars.BRANDS }}
+        run: |
+          python - <<'PY'
+          from bot import (
+              MAX_CATALOG_PAGES, STATE_FILE, load_state, catalog_links, get,
+              parse_car, is_complete, passes_filters
+          )
+          state = load_state()
+          seen = set(state['posted'])
+          all_links = []
+          for page in range(1, MAX_CATALOG_PAGES + 1):
+              links = catalog_links(page)
+              print(f"PAGE {page}: {len(links)} cars", flush=True)
+              if not links:
+                  break
+              all_links.extend(links)
+          new = [(lot,url) for lot,url in all_links if lot not in seen]
+          print(f"SUMMARY: listed={len(all_links)} unique={len(set(x[0] for x in all_links))} "
+                f"already_in_posted={len(all_links) - len(new)} new_candidates={len(new)}", flush=True)
+          counts = dict(complete=0, passes=0, filtered=0, incomplete=0, failed=0)
+          for lot, url in new[:30]:
+              r = get(url)
+              if not r:
+                  counts['failed'] += 1
+                  continue
+              car = parse_car(r.text, url)
+              if not is_complete(car):
+                  counts['incomplete'] += 1
+              elif passes_filters(car):
+                  counts['passes'] += 1
+                  print(f"AVAILABLE: lot={lot}, {car['name']}, year={car['year']}, "
+                        f"km={car['mileage']}, price={car['total']}", flush=True)
+              else:
+                  counts['filtered'] += 1
+          print(f"CHECK first {min(30,len(new))} unseen: {counts}", flush=True)
+          PY
