@@ -249,7 +249,9 @@ def local_news():
     return result
 
 
-def get_items():
+def get_items(scope='world'):
+    if scope == 'local':
+        return sorted(local_news(), key=lambda x: x['date'], reverse=True)
     items = []
     for source, url in FEEDS:
         try:
@@ -278,9 +280,7 @@ def get_items():
             print(f"{source}: {len(entries)} записей RSS", flush=True)
         except (requests.RequestException, ET.ParseError, ValueError) as e:
             print(f"Источник {source} недоступен: {type(e).__name__}: {e}", flush=True)
-    # Locally relevant stories come first; federal news remains a fallback.
-    locals_found = local_news()
-    return sorted(locals_found, key=lambda x: x["date"], reverse=True) + sorted(items, key=lambda x: x["date"], reverse=True)
+    return sorted(items, key=lambda x: x["date"], reverse=True)
 
 
 def compose(items):
@@ -309,7 +309,11 @@ def main():
     seen = set(state["published"])
     chosen = None
     photo = None
-    for item in get_items():
+    scope = os.getenv("NEWS_SCOPE", "world").strip().lower()
+    if scope not in ("world", "local"):
+        sys.exit(f"Invalid NEWS_SCOPE: {scope}")
+    print(f"Новостная рубрика: {scope}", flush=True)
+    for item in get_items(scope):
         if item["key"] in seen:
             continue
         photo = _news_image(item)
@@ -319,7 +323,7 @@ def main():
         print(f"Новость без подходящей картинки из первоисточника пропущена: {item['title']}", flush=True)
 
     if chosen is None:
-        print("Нет свежей новости с подходящей фотографией первоисточника. Пост не публикуем.", flush=True)
+        print(f"Нет свежей новости ({scope}) с фотографией первоисточника. Пост не публикуем.", flush=True)
         return
 
     message = compose([chosen])
