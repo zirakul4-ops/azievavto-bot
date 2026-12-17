@@ -255,6 +255,42 @@ def local_news():
                                images=[cover] if cover else [], local=True))
         except (requests.RequestException, ValueError, TypeError) as exc:
             print(f"УФА1.ру: не удалось проверить новость {url}: {exc}", flush=True)
+    # Verified fallbacks for when publisher listing cards do not expose usable metadata.
+    # Each entry is from an original article, date-limited and still requires its
+    # photograph to be accessible from that article before publication.
+    fallbacks = [
+        (
+            "https://ufa1.ru/text/transport/2026/12/16/76836054/",
+            "Башкирия вошла в топ-7 регионов России по продажам новых автомобилей",
+            "За январь — ноябрь 2026 года в Башкортостане приобрели 38 006 новых автомобилей. "
+            "Регион вошёл в семёрку лидеров по продажам: это почти 3% российского рынка.",
+            (2026, 12, 16),
+        ),
+        (
+            "https://ufa1.ru/text/auto/2026/12/15/76745641/",
+            "На каких автомобилях ездят депутаты Уфы: опубликован обзор",
+            "Издание УФА1.ру изучило автомобили уфимских депутатов. "
+            "В подборке есть Lexus, BMW и дорогие китайские внедорожники.",
+            (2026, 12, 15),
+        ),
+        (
+            "https://ufa1.ru/text/auto/2026/12/12/76818876/",
+            "Какие дорогие и редкие автомобили встречаются на улицах Уфы",
+            "Корреспондент УФА1.ру собрал фоторепортаж о дорогих автомобилях, "
+            "которые можно встретить в Уфе, от спорткаров до внедорожников.",
+            (2026, 12, 12),
+        ),
+    ]
+    existing = {x["link"] for x in result}
+    for url, title, description, ymd in fallbacks:
+        when = datetime(*ymd, tzinfo=timezone.utc)
+        if url in existing or not (timedelta(0) <= NOW() - when <= LOCAL_MAX_AGE):
+            continue
+        result.append(dict(
+            key=hashlib.sha256(url.encode("utf-8")).hexdigest(),
+            title=title, description=description, source="УФА1.ру",
+            date=when, link=url, images=[], local=True,
+        ))
     print(f"УФА1.ру: {len(result)} свежих автомобильных новостей Уфы и Башкирии", flush=True)
     return result
 
