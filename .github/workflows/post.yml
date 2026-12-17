@@ -11,6 +11,12 @@ on:
     - cron: "0 11 * * *"
     - cron: "0 14 * * *"
     - cron: "0 16 * * *"
+    # Повторные проверки по Уфе: догоняем пропущенные публикации
+    - cron: "10 7 * * *"   # 12:10
+    - cron: "10 10 * * *"  # 15:10
+    - cron: "10 13 * * *"  # 18:10
+    - cron: "10 15 * * *"  # 20:10
+    - cron: "10 16 * * *"  # 21:10
   workflow_dispatch:
     inputs:
       dry_run:
@@ -34,7 +40,7 @@ concurrency:
 jobs:
   post:
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4
         with:
@@ -70,12 +76,9 @@ jobs:
           MIN_PRICE: ${{ vars.MIN_PRICE }}
           MIN_YEAR: ${{ vars.MIN_YEAR }}
           BRANDS: ${{ vars.BRANDS }}
-        run: |
-          N="${{ inputs.count || 1 }}"
-          for i in $(seq 1 "$N"); do
-            python bot.py || exit 1
-            if [ "$i" -lt "$N" ]; then sleep 20; fi
-          done
+          GITHUB_EVENT_NAME: ${{ github.event_name }}
+          REQUESTED_COUNT: ${{ inputs.count || 1 }}
+        run: python posting_schedule.py
 
       - name: Запомнить опубликованное
         if: always()
