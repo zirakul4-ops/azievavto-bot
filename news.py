@@ -177,6 +177,7 @@ def load_news():
 
 # Regional auto news gets priority over federal materials.
 LOCAL_AUTO_URL = "https://ufa1.ru/text/auto/"
+LOCAL_MAX_AGE = timedelta(days=7)
 LOCAL_SIGNALS = (
     "уфа", "уфим", "башкир", "стерлитамак", "салават",
     "нефтекамск", "октябрьск", "ишимбай", "белорецк",
@@ -209,13 +210,13 @@ def local_news():
         if not date_match:
             continue
         date = datetime(*map(int, date_match.groups()), tzinfo=timezone.utc)
-        if not (-timedelta(days=1) <= NOW() - date <= MAX_AGE + timedelta(days=1)):
+        if not (-timedelta(days=1) <= NOW() - date <= LOCAL_MAX_AGE + timedelta(days=1)):
             continue
         links.append((url, title))
 
     result = []
     # Bounded page reads; avoid crawling a news site's entire archive.
-    for url, listing_title in links[:20]:
+    for url, listing_title in links[:12]:
         try:
             page = requests.get(url, headers=UA, timeout=20)
             page.raise_for_status()
@@ -231,7 +232,7 @@ def local_news():
                 date_match = re.search(r"/(\d{4})/(\d{2})/(\d{2})/", url)
                 if date_match:
                     published = datetime(*map(int, date_match.groups()), tzinfo=timezone.utc)
-            if not published or not (timedelta(0) <= NOW() - published <= MAX_AGE):
+            if not published or not (timedelta(0) <= NOW() - published <= LOCAL_MAX_AGE):
                 continue
             # This is UFA1's auto section, but federal syndicated pieces are excluded.
             if not any(term in (title + " " + desc).lower() for term in LOCAL_SIGNALS):
