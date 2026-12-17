@@ -138,7 +138,7 @@ def compose(items):
     description = html.escape(item["description"])
     source = html.escape(item["source"])
     link = html.escape(item["link"], quote=True)
-    return "\\n".join([
+    return "\n".join([
         f"📰 <b>Автоновость | {stamp}</b>",
         "",
         f"🚗 <b>{title}</b>",
