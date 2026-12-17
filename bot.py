@@ -32,7 +32,7 @@ from photos import pick as pick_photos
 
 SITE = "https://avexavto.ru"
 CATALOG_URL = SITE + "/catalog"
-MAX_CATALOG_PAGES = 10
+MAX_CATALOG_PAGES = 25
 MAX_PHOTOS = 5  # не более 5 фото в посте
 
 PHONE = "+7 987 253 63 93"
@@ -410,6 +410,9 @@ def main():
     used_brands = state["today"]["brands"]
     log(f"Сегодня ({today}) уже были марки: {', '.join(used_brands) or 'нет'}")
     tried = 0
+    skipped_posted = 0
+    skipped_brand = 0
+    skipped_filters = 0
 
     for page in range(1, MAX_CATALOG_PAGES + 1):
         links = catalog_links(page)
@@ -417,12 +420,17 @@ def main():
         if not links:
             break
         for lot, url in links:
-            if lot in posted or slug_brand_used(url, used_brands):
+            if lot in posted:
+                skipped_posted += 1
+                continue
+            if slug_brand_used(url, used_brands):
+                skipped_brand += 1
                 continue
             tried += 1
-            if tried > 40:
-                save_state(state)
-                sys.exit("Не удалось подобрать подходящий автомобиль за 40 попыток.")
+            if tried > 150:
+                log(f"Лимит проверок достигнут: {tried - 1}. Уже опубликованы: {skipped_posted}; "
+                    f"пропущены по марке: {skipped_brand}; не прошли фильтры: {skipped_filters}")
+                sys.exit("Не удалось подобрать подходящий автомобиль за 150 попыток.")
             log(f"Проверяю лот {lot}: {url}")
             r = get(url)
             if not r:
@@ -436,9 +444,8 @@ def main():
                 log("  марка уже была сегодня — пропускаю")
                 continue
             if not passes_filters(car):
-                log("  не подходит под фильтры — пропускаю")
-                posted.add(lot)  # чтобы не проверять повторно
-                state["posted"] = sorted(posted)
+                log("  не подходит под фильтры — пропускаю (не отмечаю как опубликованный)")
+                skipped_filters += 1
                 continue
 
             car["photos"] = pick_photos(car["photos"], HEADERS, log)
@@ -456,8 +463,9 @@ def main():
                 save_state(state)
                 log(f"Опубликовано: {car['name']} (лот {lot})")
                 return
-    save_state(state)
-    sys.exit("Новых автомобилей для публикации не найдено.")
+    log(f"Итог поиска: проверено {tried} карточек; ранее опубликовано {skipped_posted}; "
+        f"пропущено по маркам {skipped_brand}; отсеяно фильтрами {skipped_filters}.")
+    sys.exit("Новых автомобилей, удовлетворяющих текущим фильтрам, не найдено.")
 
 
 if __name__ == "__main__":
