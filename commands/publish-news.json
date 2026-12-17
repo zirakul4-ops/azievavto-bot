@@ -1,4 +1,5 @@
 {
   "command": "publish_news_once",
-  "request_id": "2026-12-17-news-trial-1"
+  "request_id": "2026-12-17-source-photo-trial-1",
+  "photo_required": true
 }
