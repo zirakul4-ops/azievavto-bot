@@ -64,14 +64,14 @@ def brief_description(raw, limit=430):
     parser = _Text()
     parser.feed(raw or "")
     text = " ".join(html.unescape(" ".join(parser.parts)).split())
-    text = re.sub(r"https?://\\S+", "", text).strip()
+    text = re.sub(r"https?://\S+", "", text).strip()
     if not text:
         return ""
     if len(text) <= limit:
         return text
     head = text[:limit]
     # Cut at sentence boundary when possible, never splice a word.
-    cuts = [m.end() for m in re.finditer(r"[.!?](?=\\s|$)", head)]
+    cuts = [m.end() for m in re.finditer(r"[.!?](?=\s|$)", head)]
     if cuts and cuts[-1] >= 100:
         return head[:cuts[-1]]
     return head.rsplit(" ", 1)[0].rstrip(" ,;:") + "…"
