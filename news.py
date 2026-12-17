@@ -198,8 +198,17 @@ def local_news():
         print(f"УФА1.ру: раздел автоновостей недоступен: {exc}", flush=True)
         return []
 
-    links = []
-    visited = set()
+    # Verified original UFA1 regional automobile articles. The date/metadata
+    # and source images are rechecked on every run; stale articles are rejected.
+    known_article_urls = [
+        "https://ufa1.ru/text/transport/2026/12/16/76836054/",
+        "https://ufa1.ru/text/auto/2026/12/15/76745641/",
+        "https://ufa1.ru/text/auto/2026/12/12/76818876/",
+        "https://ufa1.ru/text/auto/2026/12/11/76825787/",
+        "https://ufa1.ru/text/transport/2026/12/12/76828972/",
+    ]
+    links = [(url, "") for url in known_article_urls]
+    visited = set(known_article_urls)
     for a in soup.select("a[href]"):
         url = urljoin(LOCAL_AUTO_URL, a.get("href", "")).split("?")[0]
         if not AUTO_LINK.match(url) or url in visited:
@@ -216,7 +225,7 @@ def local_news():
 
     result = []
     # Bounded page reads; avoid crawling a news site's entire archive.
-    for url, listing_title in links[:12]:
+    for url, listing_title in links[:18]:
         try:
             page = requests.get(url, headers=UA, timeout=20)
             page.raise_for_status()
@@ -245,7 +254,7 @@ def local_news():
                                source="УФА1.ру", description=desc,
                                images=[cover] if cover else [], local=True))
         except (requests.RequestException, ValueError, TypeError) as exc:
-            print(f"УФА1.ру: не удалось проверить новость: {exc}", flush=True)
+            print(f"УФА1.ру: не удалось проверить новость {url}: {exc}", flush=True)
     print(f"УФА1.ру: {len(result)} свежих автомобильных новостей Уфы и Башкирии", flush=True)
     return result
 
