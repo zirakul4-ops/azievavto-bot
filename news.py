@@ -1,5 +1,5 @@
 """Проверяемый автомобильный новостной дайджест АзиевАВТО.
-Публикуем только свежие заголовки с указанием источников и ссылками.
+Публикуем одну свежую новость с коротким описанием и ссылкой на источник.
 Не копируем статьи целиком и не делаем неподтверждённых выводов.
 """
 import hashlib
@@ -8,6 +8,7 @@ import json
 import os
 import re
 import sys
+from html.parser import HTMLParser
 import xml.etree.ElementTree as ET
 from datetime import datetime, timezone, timedelta
 from email.utils import parsedate_to_datetime
@@ -31,12 +32,49 @@ TOPICS = [
 ]
 NOW = lambda: datetime.now(timezone.utc)
 MAX_AGE = timedelta(hours=96)
-MAX_HEADLINES = 3
+MAX_HEADLINES = 1
 UA = {"User-Agent": "AzievAvtoNewsBot/1.0 (+https://azievavto.ru)"}
 
 
-def _local(node, name):
-    return node.find(name)
+class _Text(HTMLParser):
+    def __init__(self):
+        super().__init__()
+        self.parts = []
+        self.hidden = 0
+
+    def handle_starttag(self, tag, attrs):
+        if tag in ("script", "style"):
+            self.hidden += 1
+        elif tag in ("p", "br", "div", "li"):
+            self.parts.append(" ")
+
+    def handle_endtag(self, tag):
+        if tag in ("script", "style") and self.hidden:
+            self.hidden -= 1
+        elif tag in ("p", "div", "li"):
+            self.parts.append(" ")
+
+    def handle_data(self, data):
+        if not self.hidden:
+            self.parts.append(data)
+
+
+def brief_description(raw, limit=430):
+    """Use only the original RSS excerpt. Do not generate unseen facts."""
+    parser = _Text()
+    parser.feed(raw or "")
+    text = " ".join(html.unescape(" ".join(parser.parts)).split())
+    text = re.sub(r"https?://\\S+", "", text).strip()
+    if not text:
+        return ""
+    if len(text) <= limit:
+        return text
+    head = text[:limit]
+    # Cut at sentence boundary when possible, never splice a word.
+    cuts = [m.end() for m in re.finditer(r"[.!?](?=\\s|$)", head)]
+    if cuts and cuts[-1] >= 100:
+        return head[:cuts[-1]]
+    return head.rsplit(" ", 1)[0].rstrip(" ,;:") + "…"
 
 
 def _parsed_date(text):
@@ -74,7 +112,8 @@ def get_items():
                 title = " ".join((item.findtext("title") or "").split())
                 link = (item.findtext("link") or "").strip()
                 published = _parsed_date(item.findtext("pubDate"))
-                if not title or not link or published is None:
+                description = brief_description(item.findtext("description") or "")
+                if not title or not link or published is None or not description:
                     continue
                 if not (timedelta(0) <= NOW() - published <= MAX_AGE):
                     continue
@@ -85,7 +124,7 @@ def get_items():
                     continue
                 key = hashlib.sha256(link.encode("utf-8")).hexdigest()
                 items.append(dict(key=key, title=title, link=link, date=published,
-                                  source=source))
+                                  source=source, description=description))
             print(f"{source}: {len(entries)} записей RSS", flush=True)
         except (requests.RequestException, ET.ParseError, ValueError) as e:
             print(f"Источник {source} недоступен: {type(e).__name__}: {e}", flush=True)
@@ -93,28 +132,24 @@ def get_items():
 
 
 def compose(items):
+    item = items[0]
     stamp = (NOW() + timedelta(hours=5)).strftime("%d.%m.%Y")
-    lines = [
-        f"📰 <b>Автоновости, которые стоит знать | {stamp}</b>",
+    title = html.escape(item["title"])
+    description = html.escape(item["description"])
+    source = html.escape(item["source"])
+    link = html.escape(item["link"], quote=True)
+    return "\\n".join([
+        f"📰 <b>Автоновость | {stamp}</b>",
         "",
-        "Выбрали свежие материалы об автомобилях и авторынке. "
-        "Ссылки ведут на первоисточники, где можно проверить подробности.",
+        f"🚗 <b>{title}</b>",
         "",
-    ]
-    for i, item in enumerate(items, 1):
-        title = html.escape(item["title"])
-        source = html.escape(item["source"])
-        link = html.escape(item["link"], quote=True)
-        lines.append(f'{i}️⃣ <b>{title}</b>')
-        lines.append(f'Источник: <a href="{link}">{source}</a>')
-        lines.append("")
-    lines.extend([
-        "💬 Какая из этих новостей важнее для выбора следующего автомобиля?",
+        description,
+        "",
+        f'🔗 <a href="{link}">Читать полный материал — {source}</a>',
         "",
         "🚘 <b>АзиевАВТО</b> | Подбор и импорт автомобилей в Уфу",
         "🌐 azievavto.ru | @azievavto",
     ])
-    return "\n".join(lines)
 
 
 def main():
@@ -132,7 +167,7 @@ def main():
         print("Свежих новостей нет — пост не публикуем.", flush=True)
         return
     message = compose(selected)
-    print("NEWS DIGEST: " + message, flush=True)
+    print("NEWS ARTICLE: " + message, flush=True)
     if os.getenv("DRY_RUN", "").lower() in ("1", "yes", "true"):
         print("DRY_RUN: публикации не было.", flush=True)
         return
@@ -149,11 +184,11 @@ def main():
     result.raise_for_status()
     reply = result.json()
     if not reply.get("ok"):
-        sys.exit("Telegram did not accept news digest")
+        sys.exit("Telegram did not accept news article")
     state["published"] = (state["published"] + [x["key"] for x in selected])[-300:]
     STATE.write_text(json.dumps(state, ensure_ascii=False, indent=2) + "\n",
                      encoding="utf-8")
-    print("Опубликован новостной дайджест в Telegram.", flush=True)
+    print("Опубликована одна новостная статья в Telegram.", flush=True)
 
 
 if __name__ == "__main__":
