@@ -34,7 +34,7 @@ jobs:
         with:
           python-version: "3.12"
       - name: Установка зависимостей для RSS и изображений
-        run: pip install requests pillow
+        run: pip install requests pillow beautifulsoup4
       - name: Новостной дайджест
         env:
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
