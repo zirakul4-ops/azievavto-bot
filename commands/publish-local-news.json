@@ -1,0 +1,6 @@
+{
+  "command": "publish_news_once",
+  "scope": "local",
+  "request_id": "2026-12-17-local-news-live-test-1",
+  "photo_required": true
+}
