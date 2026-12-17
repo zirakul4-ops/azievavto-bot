@@ -5,9 +5,11 @@ on:
     branches: [main]
     paths: ['commands/publish-news.json']
   schedule:
-    # Ежедневно в 11:15 и 18:15 по Уфе (UTC+5)
+    # Ежедневно по Уфе (UTC+5): мир 11:15/18:15; Уфа 14:15/20:15
     - cron: "15 6 * * *"
+    - cron: "15 9 * * *"
     - cron: "15 13 * * *"
+    - cron: "15 15 * * *"
   workflow_dispatch:
     inputs:
       dry_run:
@@ -39,6 +41,7 @@ jobs:
         env:
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           TELEGRAM_CHANNEL: "@azievavto"
+          NEWS_SCOPE: ${{ (github.event.schedule == '15 9 * * *' || github.event.schedule == '15 15 * * *') && 'local' || 'world' }}
           DRY_RUN: ${{ github.event_name == 'workflow_dispatch' && inputs.dry_run && '1' || '' }}
         run: python news.py
       - name: Сохранить историю новостей
