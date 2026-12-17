@@ -3,6 +3,7 @@
 Не копируем статьи целиком и не делаем неподтверждённых выводов.
 """
 import hashlib
+import io
 import html
 import json
 import os
@@ -13,9 +14,10 @@ import xml.etree.ElementTree as ET
 from datetime import datetime, timezone, timedelta
 from email.utils import parsedate_to_datetime
 from pathlib import Path
-from urllib.parse import urlparse
+from urllib.parse import urlparse, urljoin
 
 import requests
+from PIL import Image, UnidentifiedImageError
 
 STATE = Path(__file__).with_name("news_state.json")
 FEEDS = [
@@ -59,7 +61,7 @@ class _Text(HTMLParser):
             self.parts.append(data)
 
 
-def brief_description(raw, limit=430):
+def brief_description(raw, limit=320):
     """Use only the original RSS excerpt. Do not generate unseen facts."""
     parser = _Text()
     parser.feed(raw or "")
@@ -76,6 +78,78 @@ def brief_description(raw, limit=430):
         return head[:cuts[-1]]
     return head.rsplit(" ", 1)[0].rstrip(" ,;:") + "…"
 
+
+
+class _ImageMeta(HTMLParser):
+    def __init__(self):
+        super().__init__()
+        self.urls = []
+
+    def handle_starttag(self, tag, attrs):
+        values = dict(attrs)
+        if tag == "meta" and values.get("property", "").lower() in ("og:image", "og:image:url"):
+            self.urls.append(values.get("content", ""))
+        if tag == "meta" and values.get("name", "").lower() == "twitter:image":
+            self.urls.append(values.get("content", ""))
+        if tag == "img":
+            self.urls.append(values.get("src", ""))
+
+
+def _rss_images(item):
+    """Image URLs explicitly supplied by the news publisher in its RSS feed."""
+    urls = []
+    for element in item.iter():
+        tag = element.tag.lower().split("}")[-1]
+        if tag in ("enclosure", "content", "thumbnail"):
+            url = element.get("url", "")
+            typ = element.get("type", "")
+            if url and (tag != "enclosure" or typ.startswith("image/")):
+                urls.append(url)
+    desc = item.findtext("description") or ""
+    finder = _ImageMeta()
+    finder.feed(desc)
+    urls.extend(finder.urls)
+    return urls
+
+
+def _news_image(article):
+    """Publisher-provided images only. Return a valid JPEG or None."""
+    candidates = list(article.get("images", []))
+    try:
+        page = requests.get(article["link"], headers=UA, timeout=20)
+        page.raise_for_status()
+        parser = _ImageMeta()
+        parser.feed(page.text[:500000])
+        candidates.extend(parser.urls)
+    except (requests.RequestException, ValueError) as error:
+        print(f"Страница первоисточника недоступна для поиска фото: {error}", flush=True)
+
+    tried = set()
+    for candidate in candidates:
+        url = urljoin(article["link"], html.unescape(candidate or "").strip())
+        if not url.startswith("https://") or url in tried:
+            continue
+        tried.add(url)
+        try:
+            response = requests.get(url, headers=UA, timeout=20)
+            response.raise_for_status()
+            if len(response.content) > 9_000_000 or len(response.content) < 8000:
+                continue
+            with Image.open(io.BytesIO(response.content)) as original:
+                original.load()
+                if original.width < 600 or original.height < 300:
+                    continue
+                image = original.convert("RGB")
+                image.thumbnail((1800, 1800))
+                buf = io.BytesIO()
+                image.save(buf, format="JPEG", quality=86, optimize=True)
+                if buf.tell() > 9_000_000:
+                    continue
+                print(f"Фото новости: {url} ({original.width}x{original.height})", flush=True)
+                return buf.getvalue()
+        except (requests.RequestException, UnidentifiedImageError, OSError, ValueError) as error:
+            print(f"Фото источника не подходит: {type(error).__name__}", flush=True)
+    return None
 
 def _parsed_date(text):
     if not text:
@@ -113,6 +187,7 @@ def get_items():
                 link = (item.findtext("link") or "").strip()
                 published = _parsed_date(item.findtext("pubDate"))
                 description = brief_description(item.findtext("description") or "")
+                images = _rss_images(item)
                 if not title or not link or published is None or not description:
                     continue
                 if not (timedelta(0) <= NOW() - published <= MAX_AGE):
@@ -124,7 +199,7 @@ def get_items():
                     continue
                 key = hashlib.sha256(link.encode("utf-8")).hexdigest()
                 items.append(dict(key=key, title=title, link=link, date=published,
-                                  source=source, description=description))
+                                  source=source, description=description, images=images))
             print(f"{source}: {len(entries)} записей RSS", flush=True)
         except (requests.RequestException, ET.ParseError, ValueError) as e:
             print(f"Источник {source} недоступен: {type(e).__name__}: {e}", flush=True)
@@ -155,40 +230,49 @@ def compose(items):
 def main():
     state = load_news()
     seen = set(state["published"])
-    selected = []
-    chosen_keys = set()
+    chosen = None
+    photo = None
     for item in get_items():
-        if item["key"] not in seen and item["key"] not in chosen_keys:
-            selected.append(item)
-            chosen_keys.add(item["key"])
-        if len(selected) == MAX_HEADLINES:
+        if item["key"] in seen:
+            continue
+        photo = _news_image(item)
+        if photo:
+            chosen = item
             break
-    if not selected:
-        print("Свежих новостей нет — пост не публикуем.", flush=True)
+        print(f"Новость без подходящей картинки из первоисточника пропущена: {item['title']}", flush=True)
+
+    if chosen is None:
+        print("Нет свежей новости с подходящей фотографией первоисточника. Пост не публикуем.", flush=True)
         return
-    message = compose(selected)
+
+    message = compose([chosen])
     print("NEWS ARTICLE: " + message, flush=True)
     if os.getenv("DRY_RUN", "").lower() in ("1", "yes", "true"):
-        print("DRY_RUN: публикации не было.", flush=True)
+        print("DRY_RUN: изображение проверено, публикации не было.", flush=True)
         return
+
     token = os.environ.get("TELEGRAM_BOT_TOKEN", "").strip()
     if not token:
         sys.exit("TELEGRAM_BOT_TOKEN missing")
     chat = os.environ.get("TELEGRAM_CHANNEL", "@azievavto")
+    # Telegram photo caption limit is 1024 characters after HTML entities are decoded.
+    plain_caption = html.unescape(re.sub(r"<[^>]*>", "", message))
+    if len(plain_caption) > 1024:
+        sys.exit("News caption too long for Telegram photo; post not sent")
     result = requests.post(
-        f"https://api.telegram.org/bot{token}/sendMessage",
-        data={"chat_id": chat, "text": message, "parse_mode": "HTML",
-              "disable_web_page_preview": "true"},
-        timeout=45,
+        f"https://api.telegram.org/bot{token}/sendPhoto",
+        data={"chat_id": chat, "caption": message, "parse_mode": "HTML"},
+        files={"photo": ("news.jpg", photo, "image/jpeg")},
+        timeout=90,
     )
     result.raise_for_status()
     reply = result.json()
     if not reply.get("ok"):
-        sys.exit("Telegram did not accept news article")
-    state["published"] = (state["published"] + [x["key"] for x in selected])[-300:]
+        sys.exit("Telegram did not accept news photo post")
+    state["published"] = (state["published"] + [chosen["key"]])[-300:]
     STATE.write_text(json.dumps(state, ensure_ascii=False, indent=2) + "\n",
                      encoding="utf-8")
-    print("Опубликована одна новостная статья в Telegram.", flush=True)
+    print("Опубликована одна новостная статья с фото первоисточника в Telegram.", flush=True)
 
 
 if __name__ == "__main__":
