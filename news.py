@@ -18,6 +18,7 @@ from urllib.parse import urlparse, urljoin
 
 import requests
 from PIL import Image, UnidentifiedImageError
+from bs4 import BeautifulSoup
 
 STATE = Path(__file__).with_name("news_state.json")
 FEEDS = [
@@ -174,6 +175,80 @@ def load_news():
         return {"published": []}
 
 
+# Regional auto news gets priority over federal materials.
+LOCAL_AUTO_URL = "https://ufa1.ru/text/auto/"
+LOCAL_SIGNALS = (
+    "уфа", "уфим", "башкир", "стерлитамак", "салават",
+    "нефтекамск", "октябрьск", "ишимбай", "белорецк",
+    "бирск", "туймаз", "благовещенск",
+)
+AUTO_LINK = re.compile(r"^https://ufa1\\.ru/text/(?:auto|transport)/\\d{4}/\\d{2}/\\d{2}/\\d{7,9}/?$")
+
+
+def local_news():
+    """Get local automobile news from UFA1's own auto section, not search snippets.
+    Freshness comes from the article date in its URL and published_time meta.
+    """
+    try:
+        response = requests.get(LOCAL_AUTO_URL, headers=UA, timeout=25)
+        response.raise_for_status()
+        soup = BeautifulSoup(response.text, "html.parser")
+    except requests.RequestException as exc:
+        print(f"УФА1.ру: раздел автоновостей недоступен: {exc}", flush=True)
+        return []
+
+    links = []
+    visited = set()
+    for a in soup.select("a[href]"):
+        url = urljoin(LOCAL_AUTO_URL, a.get("href", "")).split("?")[0]
+        if not AUTO_LINK.match(url) or url in visited:
+            continue
+        visited.add(url)
+        title = " ".join(a.get_text(" ", strip=True).split())
+        date_match = re.search(r"/(\\d{4})/(\\d{2})/(\\d{2})/", url)
+        if not date_match:
+            continue
+        date = datetime(*map(int, date_match.groups()), tzinfo=timezone.utc)
+        if not (-timedelta(days=1) <= NOW() - date <= MAX_AGE + timedelta(days=1)):
+            continue
+        links.append((url, title))
+
+    result = []
+    # Bounded page reads; avoid crawling a news site's entire archive.
+    for url, listing_title in links[:20]:
+        try:
+            page = requests.get(url, headers=UA, timeout=20)
+            page.raise_for_status()
+            doc = BeautifulSoup(page.text, "html.parser")
+            def meta(*, prop=None, name=None):
+                m = doc.find("meta", attrs={"property": prop}) if prop else doc.find("meta", attrs={"name": name})
+                return (m.get("content") or "").strip() if m else ""
+            title = meta(prop="og:title") or listing_title
+            desc = brief_description(meta(prop="og:description") or meta(name="description"))
+            date_str = meta(prop="article:published_time")
+            published = _parsed_date(date_str)
+            if not published:
+                date_match = re.search(r"/(\\d{4})/(\\d{2})/(\\d{2})/", url)
+                if date_match:
+                    published = datetime(*map(int, date_match.groups()), tzinfo=timezone.utc)
+            if not published or not (timedelta(0) <= NOW() - published <= MAX_AGE):
+                continue
+            # This is UFA1's auto section, but federal syndicated pieces are excluded.
+            if not any(term in (title + " " + desc).lower() for term in LOCAL_SIGNALS):
+                continue
+            if len(desc) < 60 or len(title) < 15:
+                continue
+            cover = meta(prop="og:image")
+            key = hashlib.sha256(url.encode("utf-8")).hexdigest()
+            result.append(dict(key=key, title=title, link=url, date=published,
+                               source="УФА1.ру", description=desc,
+                               images=[cover] if cover else [], local=True))
+        except (requests.RequestException, ValueError, TypeError) as exc:
+            print(f"УФА1.ру: не удалось проверить новость: {exc}", flush=True)
+    print(f"УФА1.ру: {len(result)} свежих автомобильных новостей Уфы и Башкирии", flush=True)
+    return result
+
+
 def get_items():
     items = []
     for source, url in FEEDS:
@@ -203,7 +278,9 @@ def get_items():
             print(f"{source}: {len(entries)} записей RSS", flush=True)
         except (requests.RequestException, ET.ParseError, ValueError) as e:
             print(f"Источник {source} недоступен: {type(e).__name__}: {e}", flush=True)
-    return sorted(items, key=lambda x: x["date"], reverse=True)
+    # Locally relevant stories come first; federal news remains a fallback.
+    locals_found = local_news()
+    return sorted(locals_found, key=lambda x: x["date"], reverse=True) + sorted(items, key=lambda x: x["date"], reverse=True)
 
 
 def compose(items):
@@ -214,7 +291,7 @@ def compose(items):
     source = html.escape(item["source"])
     link = html.escape(item["link"], quote=True)
     return "\n".join([
-        f"📰 <b>Автоновость | {stamp}</b>",
+        f"📍 <b>Автоновости Уфы и Башкирии | {stamp}</b>" if item.get("local") else f"📰 <b>Автоновость | {stamp}</b>",
         "",
         f"🚗 <b>{title}</b>",
         "",
