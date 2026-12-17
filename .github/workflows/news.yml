@@ -1,0 +1,46 @@
+name: Новости авторынка АзиевАВТО
+
+on:
+  schedule:
+    # Вторник и пятница в 11:15 по Уфе (UTC+5)
+    - cron: "15 6 * * 2,5"
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: "Только проверить свежие новости, ничего не отправлять"
+        type: boolean
+        default: true
+
+permissions:
+  contents: write
+
+concurrency:
+  group: azievavto-news
+  cancel-in-progress: false
+
+jobs:
+  news:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Установка запросов к RSS
+        run: pip install requests
+      - name: Новостной дайджест
+        env:
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHANNEL: "@azievavto"
+          DRY_RUN: ${{ github.event_name == 'workflow_dispatch' && inputs.dry_run && '1' || '' }}
+        run: python news.py
+      - name: Сохранить историю новостей
+        if: ${{ success() && !(github.event_name == 'workflow_dispatch' && inputs.dry_run) }}
+        run: |
+          git config user.name "azievavto-bot"
+          git config user.email "bot@users.noreply.github.com"
+          git add news_state.json
+          git diff --cached --quiet || (git commit -m "Обновлён список опубликованных автоновостей" && git pull --rebase && git push)
