@@ -1,4 +1,5 @@
 {
   "command": "publish_one",
-  "request_id": "2026-11-30-first-live-test"
+  "request_id": "2026-12-17-recovery-live-test-1",
+  "count": 1
 }
